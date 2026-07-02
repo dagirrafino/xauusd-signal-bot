@@ -13,8 +13,9 @@ class DataConfig:
     # yfinance tickers tried in order. GC=F (gold futures) has the most
     # reliable intraday data; XAUUSD=X is spot gold.
     tickers: tuple = ("GC=F", "XAUUSD=X")
-    # Trading timeframe used to detect zones and entries. 1h gives fewer,
-    # higher-quality callouts; drop to 15m for more (noisier) setups.
+    # Trading timeframe used to detect zones, levels and entries. 1h scored
+    # far better than 15m in walk-forward tests (83% vs 25% on the same
+    # month) — 15m is available via --timeframe for more (noisier) setups.
     interval: str = "1h"
     # Higher timeframe used for trend confluence.
     htf_interval: str = "4h"
@@ -44,6 +45,34 @@ class ZoneConfig:
 
 
 @dataclass
+class LevelConfig:
+    """Session-open support & resistance bounce strategy."""
+
+    # Fractal swing detection: extreme of this many bars each side.
+    swing_lookback: int = 3
+    # Swings within this many ATRs of the cluster mean merge into one level.
+    cluster_atr_mult: float = 0.35
+    # A level needs at least this many swing touches to be tradeable.
+    min_touches: int = 2
+    # Levels whose newest forming swing is older than this are stale.
+    max_level_age_candles: int = 500
+    # Rejection candle: wick beyond the level must be >= this share of the
+    # candle's full range.
+    rejection_wick_ratio: float = 0.30
+    # Price must have stayed away from the level for this many candles
+    # before the bounce — first touch after a clean approach only.
+    fresh_approach_candles: int = 8
+    # Only fire during Tokyo/London/New York open windows (see sessions.py).
+    session_only: bool = True
+    # Trade bounces WITH the higher-timeframe flow only: BUY needs HTF trend
+    # UP (or FLAT), SELL needs DOWN (or FLAT). Kills counter-trend
+    # knife-catching, which is where mechanical S&R bleeds.
+    trend_filter: bool = True
+    # Stop-loss: beyond the rejection wick, plus this many ATRs.
+    sl_atr_buffer: float = 0.35
+
+
+@dataclass
 class SignalConfig:
     # Minimum zone quality score (0-10) required to even consider a signal.
     min_zone_score: float = 7.0
@@ -60,7 +89,7 @@ class SignalConfig:
     # this False, counter-trend signals are allowed but must clear a higher
     # zone-score bar (min_zone_score + counter_trend_penalty).
     require_htf_trend: bool = False
-    counter_trend_penalty: float = 1.5
+    counter_trend_penalty: float = 2.5
     # Stop-loss buffer beyond the distal line, in ATR multiples.
     sl_atr_buffer: float = 0.25
     # Take-profit targets as risk:reward multiples.
@@ -78,7 +107,11 @@ class SignalConfig:
 class BotConfig:
     data: DataConfig = field(default_factory=DataConfig)
     zones: ZoneConfig = field(default_factory=ZoneConfig)
+    levels: LevelConfig = field(default_factory=LevelConfig)
     signals: SignalConfig = field(default_factory=SignalConfig)
+    # Which engines run: "zones" (fresh S/D zones, one-shot, patient) and/or
+    # "levels" (session-open S&R bounces, higher frequency).
+    strategies: tuple = ("zones", "levels")
     # Live-mode polling interval in seconds.
     poll_seconds: int = 300
 

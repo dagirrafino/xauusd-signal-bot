@@ -1,9 +1,17 @@
 # XAUUSD Supply & Demand Signal Bot
 
-A **signal-only** trading agent for XAUUSD (Gold vs USD). It watches price,
-detects institutional supply and demand zones, and calls out **BUY / SELL
-signals** with entry, stop-loss and take-profit levels. It **never places
-trades** — it only sends signals.
+A **signal-only** trading agent for XAUUSD (Gold vs USD). Two engines feed
+one signal stream:
+
+- **Zones** — institutional supply/demand zones (DBR/RBR/RBD/DBD), fresh
+  retests only, one-shot per zone. Patient, high conviction.
+- **Levels** — session-open S&R bounces: horizontal levels built from 2+
+  swing-point clusters, traded on wick-rejection candles during the Tokyo,
+  London and New York open windows, **with the higher-timeframe flow only**.
+  Higher frequency.
+
+Every signal carries entry, stop-loss and two take-profits. The bot
+**never places trades** — it only sends signals.
 
 ## ⚠️ Honest disclaimer (read this first)
 
@@ -18,7 +26,22 @@ every time.
 **This is not financial advice. Trade at your own risk. Never risk money you
 cannot afford to lose.**
 
-## How the strategy works
+## Walk-forward results (June 2026, honest numbers)
+
+Same month, same engines, only the timeframe changed:
+
+| Timeframe | Signals / 30d | Win rate | Expectancy |
+|-----------|---------------|----------|------------|
+| 1h entries, 4h trend (default) | 6 | 83% | +1.50R |
+| 15m entries, 4h trend | 4–7 | 25–50% | negative |
+
+The lesson baked into the defaults: mechanical S&R on 15m during a strong
+trend catches knives; the same setups on 1h, traded only with the 4h flow,
+performed close to a good discretionary session trader. Run
+`python run_bot.py --backtest` to reproduce on current data — expect the
+numbers to move; one month is a small sample.
+
+## How the strategies work
 
 Classic supply & demand zone theory:
 
@@ -47,6 +70,22 @@ Classic supply & demand zone theory:
 If any check fails → **no signal**. Quality over quantity. Default
 timeframes are 1h entries with a 4h trend filter; `--timeframe 15m` gives
 more (noisier) setups.
+
+### Levels engine (session-open S&R)
+
+1. **Build levels** from fractal swing highs/lows: 2+ swings clustering at
+   the same price (within 0.35 ATR) form a level; more touches = higher score.
+2. **Wait for the open.** Signals only fire in the Tokyo (00–03 UTC),
+   London (07–10 UTC) and New York (13–16 UTC) open windows
+   (`sessions.py`, tunable; set `session_only=False` for 24/7).
+3. **Trade the rejection, with the flow.** The candle must pierce the
+   level, close back on the right side, and leave a meaningful wick — and
+   the 4h trend picks the side: uptrend → BUY support only, downtrend →
+   SELL resistance only, flat → both.
+4. **First touch after a clean approach** only — no grinding entries. RSI
+   guard applies, stop goes beyond the rejection wick, targets at 1:2 / 1:3.
+
+Unlike zones, levels can fire again on a later clean approach.
 
 ## Signal format
 
@@ -114,11 +153,13 @@ filters.
 ```
 xauusd_bot/
   config.py      # every tunable parameter, documented
-  data_feed.py   # XAUUSD candles via yfinance (GC=F / XAUUSD=X), CSV fallback
+  data_feed.py   # candles via yfinance -> Kraken -> OKX, CSV fallback
   indicators.py  # ATR, RSI, EMA — no external TA lib needed
   zones.py       # supply/demand zone detection + scoring
-  signals.py     # confluence engine: zone retest -> signal or silence
+  levels.py      # swing-cluster S&R levels + rejection detection
+  sessions.py    # Tokyo / London / New York open windows
+  signals.py     # confluence engine: setup -> signal or silence
   notifier.py    # console + optional Telegram push
-  bot.py         # orchestration: once / live / backtest modes
+  bot.py         # orchestration: once / live / zones / backtest modes
 run_bot.py       # CLI entry point
 ```

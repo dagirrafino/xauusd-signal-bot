@@ -10,7 +10,7 @@ import pandas as pd
 from .config import BotConfig
 from .data_feed import fetch_candles
 from .notifier import send_signal
-from .signals import evaluate, zone_key
+from .signals import evaluate
 from .zones import detect_zones
 
 log = logging.getLogger("xauusd_bot")
@@ -27,7 +27,7 @@ def run_once(cfg: BotConfig, consumed: set | None = None) -> bool:
     if signal:
         send_signal(signal.format())
         if consumed is not None:
-            consumed.add(zone_key(signal.zone))
+            consumed.add(signal.key)
         return True
 
     print(f"[{now:%Y-%m-%d %H:%M} UTC] XAUUSD {price:.2f} — NO SIGNAL")
@@ -76,7 +76,7 @@ def run_backtest(cfg: BotConfig, days: int = 60) -> None:
         signal, _ = evaluate(window, htf_cut, cfg, exclude=consumed)
         if not signal:
             continue
-        consumed.add(zone_key(signal.zone))
+        consumed.add(signal.key)
 
         outcome, closed_at = "OPEN", len(ltf) - 1
         for f in range(t, len(ltf)):
@@ -113,17 +113,24 @@ def run_backtest(cfg: BotConfig, days: int = 60) -> None:
         expectancy = (wins * cfg.signals.tp1_rr - losses) / closed
         print(f"  win rate      : {wr:.1f}%")
         print(f"  expectancy    : {expectancy:+.2f}R per trade at 1:{cfg.signals.tp1_rr:.0f} RR")
+    for strat in cfg.strategies:
+        sw = sum(1 for s, o in results if s.strategy.startswith(strat[:-1]) and o == "WIN")
+        sl = sum(1 for s, o in results if s.strategy.startswith(strat[:-1]) and o == "LOSS")
+        if sw + sl:
+            print(f"  {strat:14s}: {sw}W / {sl}L ({100 * sw / (sw + sl):.0f}%)")
     print("  (past performance does not guarantee future results)")
 
     for sig, outcome in results[-10:]:
         print(
-            f"  {sig.time:%m-%d %H:%M} {sig.side:4s} @ {sig.entry:.2f} "
+            f"  {sig.time:%m-%d %H:%M} {sig.side:4s} [{sig.strategy:5s}] @ {sig.entry:.2f} "
             f"SL {sig.stop_loss:.2f} TP1 {sig.tp1:.2f} -> {outcome}"
         )
 
 
 def show_zones(cfg: BotConfig) -> None:
-    """Print the current fresh zone map — useful for manual analysis."""
+    """Print the current fresh zones and S&R levels — for manual analysis."""
+    from .levels import detect_levels
+
     ltf = fetch_candles(cfg.data, cfg.data.interval)
     zones = detect_zones(ltf, cfg.zones)
     price = float(ltf["close"].iloc[-1])
@@ -136,3 +143,9 @@ def show_zones(cfg: BotConfig) -> None:
             f"  {z.kind:6s} {z.pattern}  score {z.score:>4}/10  "
             f"proximal {z.proximal:.2f}  distal {z.distal:.2f}"
         )
+
+    levels = detect_levels(ltf, cfg.levels)
+    print(f"\nS&R levels ({len(levels)}):")
+    for lv in sorted(levels, key=lambda l: -l.price):
+        marker = "<-- price" if abs(lv.price - price) < 0.005 * price else ""
+        print(f"  {lv.price:9.2f}  {lv.touches} touches  score {lv.score:>4}/10  {marker}")
