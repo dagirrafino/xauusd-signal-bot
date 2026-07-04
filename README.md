@@ -41,6 +41,28 @@ performed close to a good discretionary session trader. Run
 `python run_bot.py --backtest` to reproduce on current data — expect the
 numbers to move; one month is a small sample.
 
+### Longer horizons (90d / 180d, 1h entries / 4h trend)
+
+Data feed pagination (see `data_feed.py`) now lets `--backtest` pull more
+history than a single Kraken/OKX API call returns, so the same 1h/4h default
+was also walked forward over the last 90 and 180 days on PAXG/USDT (OKX
+`history-candles`, since neither Kraken's OHLC endpoint nor OKX's recent
+`/candles` endpoint hold that much back-history):
+
+| Window | Signals | Win rate | Expectancy |
+|--------|---------|----------|------------|
+| 30d (June 2026, table above) | 6 | 83% | +1.50R |
+| 90d  | 27 | 48.1% | +0.44R |
+| 180d | 62 | 35.5% | +0.06R |
+
+Honest read: the edge shrinks as the sample grows, and 30 days of 6 signals
+is too small to trust on its own — it just happened to land in a stretch
+that suited the strategy. 90d and 180d, with more signals, land closer to
+breakeven than the headline 30d number suggests. Treat all three as one
+strategy's behavior across different windows of the same few months, not
+independent proof of an edge — re-run `--backtest --days N` yourself before
+trusting any of these numbers going forward.
+
 ## How the strategies work
 
 Classic supply & demand zone theory:
@@ -119,6 +141,10 @@ python run_bot.py --zones
 
 # Backtest the zone engine on recent history
 python run_bot.py --backtest --days 30
+
+# Longer walk-forward windows (paginates Kraken/OKX automatically)
+python run_bot.py --backtest --days 90
+python run_bot.py --backtest --days 180
 ```
 
 ## Data sources (free, no API key)
@@ -129,6 +155,14 @@ The feed tries each source in order and uses the first that responds:
 2. **Kraken** — PAXG/USD OHLC (PAXG is tokenized gold; it tracks spot XAU
    within a fraction of a percent and trades 24/7)
 3. **OKX** — PAXG/USDT candles
+
+Kraken's OHLC endpoint only ever returns the most recent ~720 bars for a
+given interval (no way to page further back), so for `--days` requests
+beyond that single call it's skipped in favor of OKX, whose
+`history-candles` endpoint genuinely paginates back through PAXG's listed
+history. If a request asks for more history than the exchange actually has,
+the bot uses what's available and logs how far back it got instead of
+lying about the requested range.
 
 For offline use or testing, pass `--csv path/to/data.csv` with columns
 `time, open, high, low, close, volume`.

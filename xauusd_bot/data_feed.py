@@ -35,7 +35,8 @@ def _normalize(df: pd.DataFrame) -> pd.DataFrame:
     df["time"] = pd.to_datetime(df["time"], utc=True)
     for col in ("open", "high", "low", "close", "volume"):
         df[col] = pd.to_numeric(df[col])
-    return df.sort_values("time").reset_index(drop=True)
+    # Paginated fetches can overlap a boundary candle between pages.
+    return df.sort_values("time").drop_duplicates(subset="time").reset_index(drop=True)
 
 
 def _fetch_yfinance(cfg: DataConfig, interval: str) -> pd.DataFrame | None:
@@ -61,8 +62,21 @@ def _fetch_yfinance(cfg: DataConfig, interval: str) -> pd.DataFrame | None:
     return None
 
 
-def _fetch_kraken(interval: str) -> pd.DataFrame | None:
-    """Kraken public OHLC for PAXG/USD. Returns up to 720 bars, no key."""
+def _bars_needed(interval: str, days: int) -> int:
+    minutes = _INTERVAL_MINUTES.get(interval, 60)
+    return max(1, int(days * 1440 / minutes))
+
+
+def _fetch_kraken(interval: str, days: int) -> pd.DataFrame | None:
+    """Kraken public OHLC for PAXG/USD, no key.
+
+    The endpoint always serves only the most recent ~720 bars for a given
+    interval: passing an older `since` does not extend the window further
+    into the past, it just gets clamped back to the same recent 720 (verified
+    empirically). So there is no real pagination available here — if the
+    request needs more than one call can give, bail out and let OKX's
+    history-candles endpoint (which does paginate) supply the depth.
+    """
     minutes = _INTERVAL_MINUTES.get(interval)
     if minutes is None:
         return None
@@ -79,6 +93,16 @@ def _fetch_kraken(interval: str) -> pd.DataFrame | None:
             log.warning("kraken error: %s", payload["error"])
             return None
         rows = next(v for k, v in payload["result"].items() if k != "last")
+        if len(rows) <= 50:
+            return None
+        needed = _bars_needed(interval, days)
+        if needed > len(rows):
+            log.info(
+                "kraken: only %d %s candles available per call (need ~%d for "
+                "%dd) — falling back to OKX for deeper history",
+                len(rows), interval, needed, days,
+            )
+            return None
         df = pd.DataFrame(
             [
                 {
@@ -92,35 +116,60 @@ def _fetch_kraken(interval: str) -> pd.DataFrame | None:
                 for r in rows
             ]
         )
-        if len(df) > 50:
-            log.info("kraken: %d %s candles (PAXG/USD gold proxy)", len(df), interval)
-            return _normalize(df.set_index("time"))
+        log.info("kraken: %d %s candles (PAXG/USD gold proxy)", len(df), interval)
+        return _normalize(df.set_index("time"))
     except Exception as exc:
         log.warning("kraken failed: %s", exc)
     return None
 
 
-def _fetch_okx(interval: str) -> pd.DataFrame | None:
-    """OKX public candles for PAXG/USDT, paginated to ~900 bars, no key."""
+def _fetch_okx(interval: str, days: int) -> pd.DataFrame | None:
+    """OKX public candles for PAXG/USDT, no key.
+
+    /market/candles only keeps the most recent ~1440 bars (its own hard
+    limit, pages of up to 300 via the 'after' cursor); anything older needs
+    the separate /market/history-candles endpoint (pages of up to 100, but
+    genuinely paginates back through PAXG's full listed history). We drain
+    the fast recent endpoint first and only reach for history-candles when
+    the requested range needs more than that.
+    """
     bar = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "1d": "1D"}.get(interval)
     if bar is None:
         return None
+    needed = _bars_needed(interval, days)
     try:
         import requests
 
         rows, before = [], None
-        for _ in range(3):  # 3 pages x 300 candles
+        recent_pages = 1 if needed <= 300 else min(-(-needed // 300), 5)
+        for _ in range(recent_pages):
             params = {"instId": "PAXG-USDT", "bar": bar, "limit": "300"}
             if before:
-                params["after"] = before  # OKX 'after' pages to older data
-            resp = requests.get(
+                params["after"] = before
+            data = requests.get(
                 "https://www.okx.com/api/v5/market/candles", params=params, timeout=20
-            )
-            data = resp.json().get("data", [])
+            ).json().get("data", [])
             if not data:
                 break
             rows.extend(data)
             before = data[-1][0]
+            if len(data) < 300:
+                break
+
+        for _ in range(400):  # sane cap: 400 x 100 = 40k bars, ~4.5y of 1h
+            if len(rows) >= needed:
+                break
+            params = {"instId": "PAXG-USDT", "bar": bar, "limit": "100", "after": before}
+            data = requests.get(
+                "https://www.okx.com/api/v5/market/history-candles", params=params, timeout=20
+            ).json().get("data", [])
+            if not data:
+                break
+            rows.extend(data)
+            before = data[-1][0]
+            if len(data) < 100:
+                break
+
         if len(rows) <= 50:
             return None
         df = pd.DataFrame(
@@ -154,14 +203,30 @@ def fetch_candles(cfg: DataConfig, interval: str | None = None) -> pd.DataFrame:
 
     for source in (
         lambda: _fetch_yfinance(cfg, interval),
-        lambda: _fetch_kraken(interval),
-        lambda: _fetch_okx(interval),
+        lambda: _fetch_kraken(interval, cfg.lookback_days),
+        lambda: _fetch_okx(interval, cfg.lookback_days),
     ):
         df = source()
         if df is not None:
+            _warn_if_short(df, cfg.lookback_days, interval)
             return df
 
     raise RuntimeError(
         "Could not fetch XAUUSD data from any source (yfinance, Kraken, OKX). "
         "Check network access or provide --csv data."
     )
+
+
+def _warn_if_short(df: pd.DataFrame, requested_days: int, interval: str) -> None:
+    """PAXG only started trading at some point on these exchanges — a
+    request for more history than exists should say so, not truncate
+    silently."""
+    if df.empty:
+        return
+    got_days = (df["time"].iloc[-1] - df["time"].iloc[0]).total_seconds() / 86400
+    if got_days < requested_days * 0.9:
+        log.warning(
+            "requested %dd of %s candles but only %.1fd available (data starts %s) "
+            "— using what's available",
+            requested_days, interval, got_days, df["time"].iloc[0].strftime("%Y-%m-%d"),
+        )
