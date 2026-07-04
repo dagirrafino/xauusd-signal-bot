@@ -119,7 +119,27 @@ python run_bot.py --zones
 
 # Backtest the zone engine on recent history
 python run_bot.py --backtest --days 30
+
+# Resolve the signal journal and show the real-world track record
+python run_bot.py --status
 ```
+
+## Signal journal & --status
+
+`--once` and `--live` append every signal they fire to a local journal
+(`data/signal_journal.jsonl`, one JSON object per line, dedup'd so the same
+signal is never logged twice — pass `--no-journal` to opt out). `--status`
+walks fresh candle data forward against every still-open journal entry to
+see whether it has since hit TP1/TP2 (win) or its stop-loss (loss), updates
+the journal in place, and prints a dashboard: open signals, recently
+resolved wins/losses, and win rate / expectancy computed purely from
+journaled signals.
+
+This is the bot's **real signal-stream track record**, separate from the
+`--backtest` numbers above: the backtest replays the strategy over history in
+one pass, while the journal only ever contains signals that were actually
+called out live, resolved against what the market really did afterwards.
+The journal file is runtime state, not source — it's gitignored.
 
 ## Data sources (free, no API key)
 
@@ -160,6 +180,7 @@ xauusd_bot/
   sessions.py    # Tokyo / London / New York open windows
   signals.py     # confluence engine: setup -> signal or silence
   notifier.py    # console + optional Telegram push
-  bot.py         # orchestration: once / live / zones / backtest modes
+  journal.py     # persistent signal journal + win/loss resolution
+  bot.py         # orchestration: once / live / zones / backtest / status modes
 run_bot.py       # CLI entry point
 ```

@@ -7,16 +7,17 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from . import journal
 from .config import BotConfig
 from .data_feed import fetch_candles
 from .notifier import send_signal
-from .signals import evaluate
+from .signals import evaluate, walk_outcome
 from .zones import detect_zones
 
 log = logging.getLogger("xauusd_bot")
 
 
-def run_once(cfg: BotConfig, consumed: set | None = None) -> bool:
+def run_once(cfg: BotConfig, consumed: set | None = None, log_journal: bool = True) -> bool:
     """Analyse the current market once. Returns True if a signal fired."""
     ltf = fetch_candles(cfg.data, cfg.data.interval)
     htf = fetch_candles(cfg.data, cfg.data.htf_interval)
@@ -28,6 +29,8 @@ def run_once(cfg: BotConfig, consumed: set | None = None) -> bool:
         send_signal(signal.format())
         if consumed is not None:
             consumed.add(signal.key)
+        if log_journal:
+            journal.record(signal)
         return True
 
     print(f"[{now:%Y-%m-%d %H:%M} UTC] XAUUSD {price:.2f} — NO SIGNAL")
@@ -36,13 +39,13 @@ def run_once(cfg: BotConfig, consumed: set | None = None) -> bool:
     return False
 
 
-def run_live(cfg: BotConfig) -> None:
+def run_live(cfg: BotConfig, log_journal: bool = True) -> None:
     """Poll forever; call out signals as they appear, honour cooldown."""
     print("XAUUSD S/D signal bot — live mode (signals only, Ctrl-C to stop)")
     consumed: set = set()
     while True:
         try:
-            fired = run_once(cfg, consumed)
+            fired = run_once(cfg, consumed, log_journal=log_journal)
             if fired:
                 cooldown = cfg.signals.signal_cooldown_min * 60
                 sleep_for = max(cfg.poll_seconds, cooldown)
@@ -78,25 +81,7 @@ def run_backtest(cfg: BotConfig, days: int = 60) -> None:
             continue
         consumed.add(signal.key)
 
-        outcome, closed_at = "OPEN", len(ltf) - 1
-        for f in range(t, len(ltf)):
-            hi, lo = float(ltf["high"].iloc[f]), float(ltf["low"].iloc[f])
-            if signal.side == "BUY":
-                if lo <= signal.stop_loss:
-                    outcome, closed_at = "LOSS", f
-                    break
-                # On the fill candle only the stop check is safe: the TP may
-                # have been reached before the limit entry filled.
-                if f > t and hi >= signal.tp1:
-                    outcome, closed_at = "WIN", f
-                    break
-            else:
-                if hi >= signal.stop_loss:
-                    outcome, closed_at = "LOSS", f
-                    break
-                if f > t and lo <= signal.tp1:
-                    outcome, closed_at = "WIN", f
-                    break
+        outcome, _, closed_at = walk_outcome(ltf, t, signal.side, signal.stop_loss, signal.tp1)
         results.append((signal, outcome))
         open_until = closed_at
 
@@ -149,3 +134,48 @@ def show_zones(cfg: BotConfig) -> None:
     for lv in sorted(levels, key=lambda l: -l.price):
         marker = "<-- price" if abs(lv.price - price) < 0.005 * price else ""
         print(f"  {lv.price:9.2f}  {lv.touches} touches  score {lv.score:>4}/10  {marker}")
+
+
+def show_status(cfg: BotConfig) -> None:
+    """Resolve outstanding journal entries against fresh candles and print a
+    dashboard: open signals, recently resolved wins/losses, and running
+    stats computed purely from the journal — the real signal-stream
+    track record, distinct from --backtest's replay numbers."""
+    ltf = fetch_candles(cfg.data, cfg.data.interval)
+    entries = journal.resolve(ltf)
+    if not entries:
+        print(f"Journal is empty ({journal.JOURNAL_PATH}) — run --once or --live first.")
+        return
+
+    open_entries = [e for e in entries if e["status"] == "OPEN"]
+    resolved = [e for e in entries if e["status"] in ("WIN", "LOSS")]
+
+    print(f"XAUUSD signal journal — {len(entries)} entries ({journal.JOURNAL_PATH})")
+
+    print(f"\nOpen signals ({len(open_entries)}):")
+    for e in open_entries:
+        print(
+            f"  {e['time'][:16]} {e['direction']:4s} [{e['engine']:5s}] @ {e['entry']:.2f} "
+            f"SL {e['stop_loss']:.2f} TP1 {e['tp1']:.2f} TP2 {e['tp2']:.2f}  {e['setup']}"
+        )
+    if not open_entries:
+        print("  none")
+
+    print(f"\nRecently resolved ({min(10, len(resolved))} of {len(resolved)}):")
+    for e in resolved[-10:]:
+        print(
+            f"  {e['time'][:16]} {e['direction']:4s} [{e['engine']:5s}] @ {e['entry']:.2f} "
+            f"-> {e['status']} ({e['tp_hit'] or 'SL'})  resolved {e['resolved_at'][:16]}"
+        )
+    if not resolved:
+        print("  none yet")
+
+    s = journal.stats(entries, cfg.signals.tp1_rr)
+    print("\nRunning stats (real signal stream — not a backtest):")
+    print(f"  total logged : {s['total']}")
+    print(f"  open         : {s['open']}")
+    print(f"  closed       : {s['closed']}  ({s['wins']}W / {s['losses']}L)")
+    if s["closed"]:
+        print(f"  win rate     : {s['win_rate']:.1f}%")
+        print(f"  expectancy   : {s['expectancy']:+.2f}R per trade at 1:{cfg.signals.tp1_rr:.0f} RR")
+    print("  (small sample sizes early on — treat with caution)")
