@@ -1,6 +1,8 @@
 """Signal delivery: console always, Telegram if env vars are set.
 
-Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to receive push alerts.
+Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to receive push alerts. Telegram
+gets its own compact, mobile-friendly layout (Signal.format_telegram) rather
+than the console's fixed-width ASCII box, which wraps badly on a phone.
 """
 
 import logging
@@ -9,9 +11,9 @@ import os
 log = logging.getLogger("xauusd_bot.notify")
 
 
-def send_signal(text: str) -> None:
-    print(text, flush=True)
-    _send_telegram(text)
+def send_signal(signal) -> None:
+    print(signal.format(), flush=True)
+    _send_telegram(signal.format_telegram())
 
 
 def _send_telegram(text: str) -> None:
@@ -24,7 +26,7 @@ def _send_telegram(text: str) -> None:
 
         resp = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": text},
+            json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"},
             timeout=15,
         )
         if resp.status_code != 200:

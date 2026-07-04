@@ -31,6 +31,10 @@ def main() -> int:
     parser.add_argument("--csv", default=None, help="offline CSV with OHLCV data")
     parser.add_argument("--min-score", type=float, default=None, help="min zone score 0-10")
     parser.add_argument("--no-journal", action="store_true", help="don't log fired signals (--once/--live)")
+    parser.add_argument(
+        "--news-blackout", action="store_true",
+        help="suppress signals during configured UTC news windows (see config.py)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
@@ -52,6 +56,8 @@ def main() -> int:
         cfg.data.csv_path = args.csv
     if args.min_score is not None:
         cfg.signals.min_zone_score = args.min_score
+    if args.news_blackout:
+        cfg.signals.news_blackout = True
 
     if args.once:
         run_once(cfg, log_journal=not args.no_journal)

@@ -20,15 +20,19 @@ Any failure -> no signal. The bot's edge is selectivity, not clairvoyance.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, time as dt_time, timedelta, timezone
 
 import pandas as pd
 
-from .config import BotConfig
+from .config import BotConfig, SignalConfig
 from .indicators import atr, ema, rsi
 from .levels import approached_fresh, detect_levels, is_rejection
 from .sessions import session_open
 from .zones import Zone, detect_zones
+
+# Candle duration by interval string, used only to test whether a candle's
+# full time span overlaps a news blackout window (not just its open time).
+_INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440}
 
 PATTERN_NAMES = {
     "DBR": "Drop-Base-Rally",
@@ -70,6 +74,33 @@ class Signal:
             f"  Confluence   : {' | '.join(self.confluence)}",
             "=" * 46,
             "  Signal only — not financial advice. Manage your own risk.",
+        ]
+        return "\n".join(lines)
+
+    def format_telegram(self) -> str:
+        """Mobile-friendly layout: short header line, key numbers as a
+        scannable block, one confluence check per line instead of a single
+        long pipe-joined line that wraps awkwardly on a phone screen."""
+        emoji = "\U0001F7E2" if self.side == "BUY" else "\U0001F534"
+        lines = [
+            f"{emoji} *XAUUSD {self.side}* — {self.setup}",
+            f"Score {self.score}/10  ·  RSI {self.rsi_value:.0f}  ·  HTF {self.htf_trend}",
+            "",
+            f"Entry  `{self.entry:.2f}`",
+            f"Stop   `{self.stop_loss:.2f}`",
+            f"TP1    `{self.tp1:.2f}`  (1:2)",
+            f"TP2    `{self.tp2:.2f}`  (1:3)",
+            "",
+            "Confluence:",
+        ]
+        for c in self.confluence:
+            passed = c.endswith("✓")
+            mark = "✅" if passed else "⚠️"
+            lines.append(f"{mark} {c[:-1].strip() if passed else c}")
+        lines += [
+            "",
+            f"{self.time:%Y-%m-%d %H:%M} UTC",
+            "_Signal only — not financial advice._",
         ]
         return "\n".join(lines)
 
@@ -142,6 +173,26 @@ def _rsi_guard(side: str, ltf_df: pd.DataFrame, scfg, context: str) -> tuple[flo
     return rsi_val, None
 
 
+def in_news_blackout(ts: datetime, scfg: SignalConfig, interval: str = "1h") -> bool:
+    """True if the candle starting at `ts` overlaps one of the configured
+    recurring UTC news windows. Checks the candle's full span (ts to ts +
+    interval), not just its open timestamp -- an hourly candle opening at
+    13:00 still covers a 13:15-13:45 window even though 13:00 itself isn't
+    inside it. Static and config-driven -- see news_blackout_windows in
+    config.py; there is no live economic calendar behind this."""
+    if not scfg.news_blackout:
+        return False
+    candle_end = ts + timedelta(minutes=_INTERVAL_MINUTES.get(interval, 60))
+    for weekday, start, end in scfg.news_blackout_windows:
+        if weekday is not None and ts.weekday() != weekday:
+            continue
+        start_dt = datetime.combine(ts.date(), dt_time.fromisoformat(start), tzinfo=ts.tzinfo)
+        end_dt = datetime.combine(ts.date(), dt_time.fromisoformat(end), tzinfo=ts.tzinfo)
+        if start_dt < candle_end and end_dt > ts:
+            return True
+    return False
+
+
 def _targets(side: str, entry: float, stop: float, scfg) -> tuple[float, float, float]:
     if side == "BUY":
         risk = entry - stop
@@ -164,6 +215,11 @@ def evaluate(
     exclude = exclude or set()
     reasons: list[str] = []
 
+    if cfg.signals.news_blackout:
+        ts = _candle_time(ltf_df.iloc[-1])
+        if in_news_blackout(ts, cfg.signals, cfg.data.interval):
+            return None, [f"news blackout window ({ts:%a %H:%M} UTC) — signals suppressed"]
+
     for strategy in cfg.strategies:
         if strategy == "zones":
             sig, why = evaluate_zones(ltf_df, htf_df, cfg, exclude)
@@ -172,6 +228,8 @@ def evaluate(
         else:
             continue
         if sig:
+            if cfg.signals.news_blackout:
+                sig.confluence.append("outside news blackout ✓")
             return sig, []
         reasons.extend(f"[{strategy}] {r}" for r in why)
     return None, reasons
