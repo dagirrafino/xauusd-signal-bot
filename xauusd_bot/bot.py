@@ -25,7 +25,7 @@ def run_once(cfg: BotConfig, consumed: set | None = None) -> bool:
     now = datetime.now(timezone.utc)
     price = float(ltf["close"].iloc[-1])
     if signal:
-        send_signal(signal.format())
+        send_signal(signal)
         if consumed is not None:
             consumed.add(signal.key)
         return True

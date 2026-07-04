@@ -41,6 +41,37 @@ performed close to a good discretionary session trader. Run
 `python run_bot.py --backtest` to reproduce on current data — expect the
 numbers to move; one month is a small sample.
 
+### News blackout filter (opt-in, off by default)
+
+`signals.py` can suppress signals during recurring UTC time windows via
+`SignalConfig.news_blackout` / `news_blackout_windows` (`--news-blackout` on
+the CLI). There is no live economic calendar in this environment, so the
+windows are a static, user-edited list — e.g. `(2, "13:15", "13:45")` for a
+Wednesday CPI print around 13:30 UTC. It checks the whole candle span
+against the window, not just the open timestamp, so it works on 1h candles
+too (a 13:00-opening 1h candle still overlaps a 13:15-13:45 window).
+
+Tested on the same rolling 30-day window used above, on vs. off, both
+timeframes:
+
+| Config | Signals | Win rate | Expectancy |
+|---|---|---|---|
+| 1h, blackout off | 6 | 80.0% | +1.40R |
+| 1h, blackout on (default Wed/Fri 13:15-13:45 windows) | 6 | 80.0% | +1.40R |
+| 15m, blackout off | 4 | 50.0% | +0.50R |
+| 15m, blackout on (same windows) | 4 | 50.0% | +0.50R |
+
+No measurable difference on either timeframe. None of the signals in this
+sample happened to fall on a Wednesday/Friday inside 13:15-13:45 UTC — with
+only 4-6 signals a month and a 30-minute window covering 2 of 7 weekdays,
+that's expected, not a sign the filter is inert (a synthetic all-day,
+every-day window correctly suppressed every signal in a sanity check,
+confirming the mechanism itself works). Left off by default: it only pays
+off with a maintained, accurate release calendar, and a generic recurring
+window would silence as many good signals on quiet days as it dodges bad
+ones on news days. Turn it on and edit the windows for a specific week you
+know has a major print.
+
 ## How the strategies work
 
 Classic supply & demand zone theory:

@@ -101,6 +101,22 @@ class SignalConfig:
     # A zone whose first retest happened within the last N candles still
     # counts as signal-eligible (retests often wick in between polls).
     retest_grace_candles: int = 2
+    # Recurring UTC blackout windows to suppress signals around scheduled
+    # high-impact news (CPI, NFP, FOMC...). There is no live economic
+    # calendar feed available here, so this is a static, user-maintained
+    # list: (weekday or None for every day, "HH:MM" start, "HH:MM" end),
+    # weekday 0=Monday ... 6=Sunday. It does NOT know actual release dates
+    # for the current month -- edit it yourself before a week you know has
+    # a major print.
+    # Off by default: the bot already fires only a handful of signals a
+    # month, and a stale/generic weekly window would just as often silence
+    # a good signal on a day with no news at all as it would dodge a real
+    # one. Turn it on and tune the windows for weeks you know are news-heavy.
+    news_blackout: bool = False
+    news_blackout_windows: tuple = (
+        (2, "13:15", "13:45"),  # example: Wed US CPI print, ~13:30 UTC
+        (4, "13:15", "13:45"),  # example: Fri US NFP print, ~13:30 UTC
+    )
 
 
 @dataclass
