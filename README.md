@@ -41,6 +41,21 @@ performed close to a good discretionary session trader. Run
 `python run_bot.py --backtest` to reproduce on current data — expect the
 numbers to move; one month is a small sample.
 
+**Correction (2026-07-04):** the 4–7 signal count above for 15m was itself a
+data-truncation artifact — before the pagination fix below, a `--days 30`
+request on 15m candles silently got whatever a single Kraken/OKX API call
+returned (~7.5 days, not 30), so that "negative" verdict was drawn from a
+quarter of the intended window. Re-run with genuine 30-day 15m coverage
+(2,940 candles) and the picture changes: **24 signals, 50.0% win rate,
++0.50R** — close to breakeven, not clearly negative. A small tuning sweep
+(tighter RSI, `require_htf_trend=True`, higher min zone score, stricter
+level touches/approach) found nothing that reliably beat baseline; the best
+variant (`require_htf_trend=True`, 23 signals, 52.2%, +0.57R) is within
+noise of the baseline, not a robust edge. 15m stays opt-in and 1h stays the
+default — 1h is still clearly better even on this corrected number — but
+"negative EV" was an overstatement; "materially weaker than 1h, and not
+worth the extra noise" is the honest claim.
+
 ### Longer horizons (90d / 180d, 1h entries / 4h trend)
 
 Data feed pagination (see `data_feed.py`) now lets `--backtest` pull more
@@ -83,16 +98,20 @@ timeframes:
 | 15m, blackout off | 4 | 50.0% | +0.50R |
 | 15m, blackout on (same windows) | 4 | 50.0% | +0.50R |
 
-No measurable difference on either timeframe. None of the signals in this
-sample happened to fall on a Wednesday/Friday inside 13:15-13:45 UTC — with
-only 4-6 signals a month and a 30-minute window covering 2 of 7 weekdays,
-that's expected, not a sign the filter is inert (a synthetic all-day,
-every-day window correctly suppressed every signal in a sanity check,
-confirming the mechanism itself works). Left off by default: it only pays
-off with a maintained, accurate release calendar, and a generic recurring
-window would silence as many good signals on quiet days as it dodges bad
-ones on news days. Turn it on and edit the windows for a specific week you
-know has a major print.
+No measurable difference on either timeframe in this sample. (The 15m row
+here was run before the pagination fix below and so only covers the same
+truncated ~7.5-day window as the original 15m result — see the correction
+above; the on/off comparison is still valid since both sides saw the same
+data, but don't read "4 signals" as 15m's real monthly rate.) None of the
+signals happened to fall on a Wednesday/Friday inside 13:15-13:45 UTC —
+with only 4-6 signals in this window and a 30-minute blackout covering 2 of
+7 weekdays, that's expected, not a sign the filter is inert (a synthetic
+all-day, every-day window correctly suppressed every signal in a sanity
+check, confirming the mechanism itself works). Left off by default: it only
+pays off with a maintained, accurate release calendar, and a generic
+recurring window would silence as many good signals on quiet days as it
+dodges bad ones on news days. Turn it on and edit the windows for a
+specific week you know has a major print.
 
 ## How the strategies work
 
