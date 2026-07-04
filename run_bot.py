@@ -6,13 +6,14 @@ Examples:
     python run_bot.py --live --interval 300  # poll every 5 minutes
     python run_bot.py --zones                # print current fresh zone map
     python run_bot.py --backtest --days 45   # replay the strategy on history
+    python run_bot.py --status                # resolve & show the signal journal
 """
 
 import argparse
 import logging
 import sys
 
-from xauusd_bot.bot import run_backtest, run_live, run_once, show_zones
+from xauusd_bot.bot import run_backtest, run_live, run_once, show_status, show_zones
 from xauusd_bot.config import DEFAULT_CONFIG
 
 
@@ -23,11 +24,13 @@ def main() -> int:
     mode.add_argument("--live", action="store_true", help="poll continuously")
     mode.add_argument("--zones", action="store_true", help="print fresh zone map")
     mode.add_argument("--backtest", action="store_true", help="replay on history")
+    mode.add_argument("--status", action="store_true", help="resolve and print the signal journal")
     parser.add_argument("--interval", type=int, default=None, help="live poll seconds")
     parser.add_argument("--days", type=int, default=45, help="backtest history days")
     parser.add_argument("--timeframe", default=None, help="candle interval, e.g. 15m")
     parser.add_argument("--csv", default=None, help="offline CSV with OHLCV data")
     parser.add_argument("--min-score", type=float, default=None, help="min zone score 0-10")
+    parser.add_argument("--no-journal", action="store_true", help="don't log fired signals (--once/--live)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
@@ -51,13 +54,15 @@ def main() -> int:
         cfg.signals.min_zone_score = args.min_score
 
     if args.once:
-        run_once(cfg)
+        run_once(cfg, log_journal=not args.no_journal)
     elif args.live:
-        run_live(cfg)
+        run_live(cfg, log_journal=not args.no_journal)
     elif args.zones:
         show_zones(cfg)
     elif args.backtest:
         run_backtest(cfg, days=args.days)
+    elif args.status:
+        show_status(cfg)
     return 0
 
 

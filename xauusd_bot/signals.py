@@ -74,6 +74,42 @@ class Signal:
         return "\n".join(lines)
 
 
+def walk_outcome(
+    df: pd.DataFrame,
+    t: int,
+    side: str,
+    stop_loss: float,
+    tp1: float,
+    tp2: float | None = None,
+) -> tuple[str, str | None, int]:
+    """Walk candles forward from index t: has price since hit stop-loss
+    (LOSS) or a take-profit (WIN), or is it still OPEN? Shared by
+    --backtest's scoring and the journal's --status resolution.
+
+    On the entry candle (index t) only the stop check is safe: the target
+    may have already been reached before the limit/market entry filled.
+    """
+    for f in range(t, len(df)):
+        hi, lo = float(df["high"].iloc[f]), float(df["low"].iloc[f])
+        if side == "BUY":
+            if lo <= stop_loss:
+                return "LOSS", None, f
+            if f > t:
+                if tp2 is not None and hi >= tp2:
+                    return "WIN", "TP2", f
+                if hi >= tp1:
+                    return "WIN", "TP1", f
+        else:
+            if hi >= stop_loss:
+                return "LOSS", None, f
+            if f > t:
+                if tp2 is not None and lo <= tp2:
+                    return "WIN", "TP2", f
+                if lo <= tp1:
+                    return "WIN", "TP1", f
+    return "OPEN", None, len(df) - 1
+
+
 def htf_trend_direction(htf_df: pd.DataFrame, cfg: BotConfig) -> str:
     """'UP', 'DOWN', or 'FLAT' from higher-timeframe EMA cross."""
     fast = ema(htf_df["close"], cfg.signals.htf_ema_fast).iloc[-1]
