@@ -120,11 +120,97 @@ class SignalConfig:
 
 
 @dataclass
+class CostConfig:
+    """Round-turn trading costs, in price units (USD per ounce for XAUUSD).
+
+    These dominate scalping. A 1:1.2 scalp on a 0.8-ATR stop can have a
+    target only a few dollars wide, so a 0.30 spread plus slippage is a
+    double-digit percentage of the target -- not a rounding error. Defaults
+    are deliberately realistic-to-pessimistic for a retail gold account;
+    lower them only if your broker's actual fills justify it.
+    """
+
+    # Bid/ask spread. Retail XAUUSD is typically 0.20-0.40 in normal
+    # conditions and much wider around news.
+    spread: float = 0.30
+    # Extra adverse fill per side, beyond the spread.
+    slippage: float = 0.05
+    # Commission per round turn, in price units.
+    commission: float = 0.10
+
+    @property
+    def round_turn_cost(self) -> float:
+        """Total cost of getting in and back out once."""
+        return self.spread + 2 * self.slippage + self.commission
+
+
+@dataclass
+class ScalperConfig:
+    """Momentum-burst scalping on 1m/5m. Tight stops, tight targets, hard
+    time stop. Every threshold here exists to keep the engine silent unless
+    the move is big enough to pay its own costs."""
+
+    # EMA ribbon on the entry timeframe. Stacked fast>mid>slow = uptrend.
+    ema_fast: int = 8
+    ema_mid: int = 13
+    ema_slow: int = 21
+    atr_period: int = 14
+    rsi_period: int = 14
+    # Exhaustion guards: don't buy a vertical move or sell a capitulation.
+    rsi_buy_max: float = 75.0
+    rsi_sell_min: float = 25.0
+    # Trigger candle: body >= this many ATRs, closing in the top (bottom)
+    # share of its own range.
+    burst_atr_mult: float = 0.7
+    burst_close_pos: float = 0.65
+    # Require a pullback to the fast EMA within this many candles before the
+    # burst -- the filter that stops the engine chasing extended moves.
+    pullback_lookback: int = 6
+    pullback_atr: float = 0.35
+    # Stop beyond the burst candle's origin, plus this ATR buffer.
+    sl_atr_buffer: float = 0.15
+    # Reject setups whose stop is further than this many ATRs away: a wide
+    # stop is not a scalp, and the tight target won't justify the risk.
+    max_risk_atr: float = 1.6
+    # Scalp targets. Tighter than the swing engines by design.
+    tp1_rr: float = 1.2
+    tp2_rr: float = 2.0
+    # Volatility floor: ATR must exceed this multiple of the round-turn
+    # cost, else no scalp on this candle can clear its own friction.
+    min_atr_cost_mult: float = 4.0
+    # The TP1 distance must be at least this multiple of the round-turn
+    # cost, checked per signal after the stop distance is known.
+    min_edge_cost_mult: float = 2.0
+    # If the entry gaps toward the stop, the surviving risk can be smaller
+    # than the cost of the round turn. Such a fill is not tradeable and its
+    # tiny denominator would distort every R multiple; skip it instead.
+    min_fill_risk_cost_mult: float = 1.5
+    # Hard time stop: a continuation that hasn't continued is wrong.
+    max_hold_candles: int = 12
+    # Scalp only during liquid session windows (see sessions.py). Spreads
+    # widen and moves get random in the dead hours.
+    session_only: bool = True
+    session_windows: dict | None = None
+
+
+@dataclass
+class PaperConfig:
+    """Simulated account for paper trading."""
+
+    starting_equity: float = 10_000.0
+    # Fraction of equity risked per trade (0.005 = 0.5%).
+    risk_per_trade: float = 0.005
+
+
+@dataclass
 class BotConfig:
     data: DataConfig = field(default_factory=DataConfig)
     zones: ZoneConfig = field(default_factory=ZoneConfig)
     levels: LevelConfig = field(default_factory=LevelConfig)
     signals: SignalConfig = field(default_factory=SignalConfig)
+    scalper: ScalperConfig = field(default_factory=ScalperConfig)
+    costs: CostConfig = field(default_factory=CostConfig)
+    paper: PaperConfig = field(default_factory=PaperConfig)
     # Which engines run: "zones" (fresh S/D zones, one-shot, patient) and/or
     # "levels" (session-open S&R bounces, higher frequency).
     strategies: tuple = ("zones", "levels")

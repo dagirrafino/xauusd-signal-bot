@@ -1,6 +1,6 @@
 # XAUUSD Supply & Demand Signal Bot
 
-A **signal-only** trading agent for XAUUSD (Gold vs USD). Two engines feed
+A **signal-only** trading agent for XAUUSD (Gold vs USD). Three engines feed
 one signal stream:
 
 - **Zones** — institutional supply/demand zones (DBR/RBR/RBD/DBD), fresh
@@ -9,9 +9,15 @@ one signal stream:
   swing-point clusters, traded on wick-rejection candles during the Tokyo,
   London and New York open windows, **with the higher-timeframe flow only**.
   Higher frequency.
+- **Scalper** — momentum-burst continuation on 1m/5m: stacked EMA ribbon,
+  pullback to the fast EMA, then an ATR-sized burst candle. Tight stop,
+  tight target (1:1.2), hard time stop. Ships with a **paper-trading
+  simulator and an explicit spread/slippage/commission model**, because a
+  scalp backtest that ignores costs is fiction.
 
 Every signal carries entry, stop-loss and two take-profits. The bot
-**never places trades** — it only sends signals.
+**never places trades** — it only sends signals (the scalper's paper mode
+simulates fills for measurement, it does not touch a broker).
 
 ## ⚠️ Honest disclaimer (read this first)
 
@@ -113,6 +119,54 @@ recurring window would silence as many good signals on quiet days as it
 dodges bad ones on news days. Turn it on and edit the windows for a
 specific week you know has a major print.
 
+### Scalper: built, measured, and **negative net of costs**
+
+The momentum-burst scalp engine (`scalper.py`) works mechanically — it fires,
+it manages a stop and a tight target, and `--scalp-backtest` paper-trades
+every signal through a full spread/slippage/commission model. The result is
+a negative one, and it is reported here rather than buried:
+
+**45 days of 5m candles (13,039 bars, 2026-06-19 → 2026-08-03), by spread:**
+
+| Spread (round turn) | Trades | Win rate | Gross/trade | **Net/trade** | Profit factor | Return |
+|---|---|---|---|---|---|---|
+| 0.20 (0.40) | 113 | 46.0% | +0.069R | **-0.052R** | 0.91 | -3.04% |
+| 0.30 (0.50) | 102 | 44.1% | +0.038R | **-0.101R** | 0.83 | -5.17% |
+| 0.50 (0.70) | 74 | 45.9% | +0.098R | **-0.067R** | 0.88 | -2.55% |
+| 0.80 (1.00) | 42 | 38.1% | -0.058R | **-0.288R** | 0.58 | -5.93% |
+
+Read the gross column first: **the raw signal barely has an edge before
+costs at all** (+0.038R/trade at the default spread). At a 1:1.2 target you
+need a 45.5% win rate just to break even gross; the engine delivers 44.1%.
+Costs then subtract another ~0.14R per trade and the whole thing goes
+clearly negative. This is not a cost-tuning problem — there is no edge
+underneath the costs to rescue.
+
+**A 14-day window said the opposite, and it was a mirage.** The first slice
+tested (2026-07-20 → 08-03, 26 trades) returned 61.5% win rate, +0.320R net,
+profit factor 1.88, +4.21%. Widening the same test to 45 days flipped the
+sign. Split-half on the 45-day window confirms the instability: first half
+-0.193R/trade, second half +0.015R/trade. 26 trades is not a sample.
+
+**Nothing survived tuning.** Eight variants (wider targets, bigger burst
+threshold, stricter close position, higher ATR floor, longer time stop, and
+a strict combination) were run over the full window *and* both halves. Every
+one is net-negative over the full window, and not one is positive in both
+halves. Tightening the filters actively hurt — the strictest combination was
+the worst result of the set (-0.217R/trade, PF 0.68). Defaults were left
+alone rather than fitted to whichever variant looked least bad.
+
+**1m is not viable at retail spreads.** Over 5 days of 1m candles the engine
+took 2–3 trades total, because the ATR cost floor almost never clears: a
+typical 1m gold candle does not span the spread several times over. That
+filter is doing its job by staying silent, and the honest conclusion is that
+1m XAUUSD scalping needs institutional costs, not better parameters.
+
+So the scalper ships **opt-in and explicitly unproven** (`--scalp`,
+`--scalp-backtest`). It is a working research harness and a demonstration
+that the cost model earns its keep — it is not a strategy with a
+demonstrated edge, and it is not wired into the default `strategies` tuple.
+
 ## How the strategies work
 
 Classic supply & demand zone theory:
@@ -159,6 +213,49 @@ more (noisier) setups.
 
 Unlike zones, levels can fire again on a later clean approach.
 
+### Scalper engine (momentum burst, 1m/5m)
+
+Scalping is not the swing engines with smaller numbers — the setup, the
+holding time and the cost arithmetic are all different:
+
+1. **Ribbon trend.** EMA 8/13/21 must be stacked (`fast > mid > slow` for
+   longs, inverted for shorts) *on the entry timeframe itself*. On 5m the
+   only "higher timeframe" that matters is a few candles ago.
+2. **Pullback first.** Price must have returned to within 0.35 ATR of the
+   fast EMA in the last 6 candles. Entering a move that already ran is the
+   fastest way to buy the exact top of a scalp.
+3. **Burst trigger.** The signal candle re-accelerates with the ribbon:
+   body ≥ 0.7 ATR, closing in the top (or bottom) 65% of its own range. A
+   big candle with a weak close is a rejection, not a continuation.
+4. **Volatility floor, in cost units.** ATR must exceed 4× the round-turn
+   cost. If a typical candle cannot pay the spread several times over, no
+   scalp on it can have an edge, so the engine stays silent instead of
+   donating to the spread. This is what makes it refuse 1m almost entirely.
+5. **Tight stop, tight target, hard time stop.** Stop just beyond the burst
+   candle's origin (+0.15 ATR), target at 1:1.2, and the position is closed
+   after 12 candles regardless — a continuation that hasn't continued is
+   wrong, and holding it only pays more spread.
+
+### Cost model & paper trading
+
+`paper.py` simulates fills rather than assuming them, with deliberately
+pessimistic conventions:
+
+- Entry fills at the **next** candle's open (the signal candle has closed by
+  the time the bot sees it), plus slippage, plus half the spread.
+- Exits pay the other half of the spread plus slippage; commission is
+  charged per round turn.
+- When one candle's range covers both the stop and the target, **the stop is
+  assumed to have been hit first** — intrabar sequence is unknowable from
+  OHLC, so the simulation always takes the losing branch.
+- If the entry gaps to within 1.5× the round-turn cost of the stop, the
+  trade is dropped as unfillable rather than booked with a near-zero risk
+  denominator that would manufacture absurd R multiples in both directions.
+
+Every result prints **gross and net side by side**. The gap between them is
+the entire question for a scalping strategy, and in this repo's testing that
+gap is what killed it.
+
 ## Signal format
 
 ```
@@ -198,6 +295,12 @@ python run_bot.py --backtest --days 180
 
 # Resolve the signal journal and show the real-world track record
 python run_bot.py --status
+
+# Scalper (opt-in, defaults to 5m). See the honest results above first:
+# this engine is NET-NEGATIVE after costs on the data tested.
+python run_bot.py --scalp-backtest --days 45   # paper-trade through the cost model
+python run_bot.py --scalp --once               # one-shot scalp check
+python run_bot.py --scalp --live --interval 60 # live scalp polling
 ```
 
 ## Signal journal & --status
@@ -261,10 +364,12 @@ xauusd_bot/
   indicators.py  # ATR, RSI, EMA — no external TA lib needed
   zones.py       # supply/demand zone detection + scoring
   levels.py      # swing-cluster S&R levels + rejection detection
+  scalper.py     # momentum-burst scalp engine (1m/5m, opt-in)
+  paper.py       # paper-trading simulator + spread/slippage/commission model
   sessions.py    # Tokyo / London / New York open windows
   signals.py     # confluence engine: setup -> signal or silence
   notifier.py    # console + optional Telegram push
   journal.py     # persistent signal journal + win/loss resolution
-  bot.py         # orchestration: once / live / zones / backtest / status modes
+  bot.py         # orchestration: once / live / zones / backtest / status / scalp
 run_bot.py       # CLI entry point
 ```

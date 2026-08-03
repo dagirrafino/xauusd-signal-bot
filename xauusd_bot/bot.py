@@ -112,6 +112,66 @@ def run_backtest(cfg: BotConfig, days: int = 60) -> None:
         )
 
 
+def run_scalp_backtest(cfg: BotConfig, days: int = 14) -> None:
+    """Walk-forward the scalp engine, then paper-trade every signal it fired
+    through the cost model. Gross and net are printed side by side: the gap
+    between them is the whole question for a scalping strategy."""
+    from .paper import simulate, summarize
+    from .scalper import evaluate_scalp
+
+    cfg.data.lookback_days = days
+    df = fetch_candles(cfg.data, cfg.data.interval)
+
+    warmup = max(cfg.scalper.ema_slow, cfg.scalper.atr_period) + cfg.scalper.pullback_lookback + 5
+    signal_indices = []
+    consumed: set = set()
+    busy_until = -1
+    for t in range(warmup, len(df) - 1):
+        if t <= busy_until:
+            continue
+        signal, _ = evaluate_scalp(df.iloc[: t + 1], cfg, exclude=consumed)
+        if not signal:
+            continue
+        consumed.add(signal.key)
+        signal_indices.append((t, signal))
+        busy_until = t + cfg.scalper.max_hold_candles
+
+    result = simulate(df, signal_indices, cfg)
+    s = summarize(result, cfg.paper.starting_equity, cfg.paper.risk_per_trade)
+    ccfg = cfg.costs
+
+    span_days = (df["time"].iloc[-1] - df["time"].iloc[0]).total_seconds() / 86400
+    print(f"\nScalp paper-trade over {span_days:.1f} days of {cfg.data.interval} candles")
+    print(f"  cost model    : spread {ccfg.spread:.2f} + slippage {ccfg.slippage:.2f}/side "
+          f"+ commission {ccfg.commission:.2f} = {ccfg.round_turn_cost:.2f} round turn")
+    print(f"  signals fired : {len(signal_indices)}")
+    if result.skipped_no_fill:
+        print(f"  unfillable    : {result.skipped_no_fill} "
+              f"(entry gapped to within {cfg.scalper.min_fill_risk_cost_mult:.1f}x cost of the stop)")
+    print(f"  trades closed : {s['trades']}  ({s['wins']}W / {s['losses']}L, "
+          f"{s['time_stops']} time-stopped)")
+    if not s["trades"]:
+        print("  no trades to score — engine stayed silent")
+        return
+
+    print(f"  win rate      : {s['win_rate']:.1f}%")
+    print(f"  GROSS         : {s['gross_r']:+.2f}R total, {s['gross_exp']:+.3f}R per trade")
+    print(f"  NET of costs  : {s['net_r']:+.2f}R total, {s['net_exp']:+.3f}R per trade")
+    print(f"  cost drag     : {s['cost_r']:.2f}R total "
+          f"({s['cost_r'] / s['trades']:.3f}R per trade)")
+    print(f"  profit factor : {s['profit_factor']:.2f} (net)")
+    print(f"  equity        : {cfg.paper.starting_equity:,.0f} -> {s['equity']:,.0f} "
+          f"({s['return_pct']:+.2f}% at {cfg.paper.risk_per_trade:.1%} risk/trade)")
+    print(f"  max drawdown  : {s['max_dd_pct']:.2f}%")
+    print("  (paper simulation, pessimistic fills — not a promise of live results)")
+
+    for t in result.closed[-10:]:
+        print(
+            f"  {t.entry_time:%m-%d %H:%M} {t.side:4s} @ {t.entry:.2f} -> {t.exit:.2f} "
+            f"[{t.reason:4s}] gross {t.gross_r:+.2f}R net {t.net_r:+.2f}R"
+        )
+
+
 def show_zones(cfg: BotConfig) -> None:
     """Print the current fresh zones and S&R levels — for manual analysis."""
     from .levels import detect_levels

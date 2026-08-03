@@ -13,7 +13,14 @@ import argparse
 import logging
 import sys
 
-from xauusd_bot.bot import run_backtest, run_live, run_once, show_status, show_zones
+from xauusd_bot.bot import (
+    run_backtest,
+    run_live,
+    run_once,
+    run_scalp_backtest,
+    show_status,
+    show_zones,
+)
 from xauusd_bot.config import DEFAULT_CONFIG
 
 
@@ -25,6 +32,10 @@ def main() -> int:
     mode.add_argument("--zones", action="store_true", help="print fresh zone map")
     mode.add_argument("--backtest", action="store_true", help="replay on history")
     mode.add_argument("--status", action="store_true", help="resolve and print the signal journal")
+    mode.add_argument("--scalp-backtest", action="store_true",
+                      help="paper-trade the scalp engine through the cost model")
+    parser.add_argument("--scalp", action="store_true",
+                        help="use the momentum-burst scalp engine (with --once/--live)")
     parser.add_argument("--interval", type=int, default=None, help="live poll seconds")
     parser.add_argument("--days", type=int, default=45, help="backtest history days")
     parser.add_argument("--timeframe", default=None, help="candle interval, e.g. 15m")
@@ -58,6 +69,10 @@ def main() -> int:
         cfg.signals.min_zone_score = args.min_score
     if args.news_blackout:
         cfg.signals.news_blackout = True
+    if args.scalp or args.scalp_backtest:
+        cfg.strategies = ("scalp",)
+        if not args.timeframe:
+            cfg.data.interval = "5m"
 
     if args.once:
         run_once(cfg, log_journal=not args.no_journal)
@@ -69,6 +84,8 @@ def main() -> int:
         run_backtest(cfg, days=args.days)
     elif args.status:
         show_status(cfg)
+    elif args.scalp_backtest:
+        run_scalp_backtest(cfg, days=args.days)
     return 0
 
 

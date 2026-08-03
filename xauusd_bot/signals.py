@@ -59,6 +59,13 @@ class Signal:
     time: datetime
     confluence: list = field(default_factory=list)
 
+    def _rr(self, target: float) -> float:
+        """Actual risk:reward of a target, derived from the signal's own
+        numbers. Engines use different ratios (swing 1:2/1:3, scalp 1:1.2),
+        so this must never be hardcoded."""
+        risk = abs(self.entry - self.stop_loss)
+        return abs(target - self.entry) / risk if risk else 0.0
+
     def format(self) -> str:
         lines = [
             "=" * 46,
@@ -69,8 +76,8 @@ class Signal:
             f"  Score        : {self.score} / 10",
             f"  Entry        : {self.entry:.2f}",
             f"  Stop loss    : {self.stop_loss:.2f}",
-            f"  Take profit 1: {self.tp1:.2f}   (RR 1:2)",
-            f"  Take profit 2: {self.tp2:.2f}   (RR 1:3)",
+            f"  Take profit 1: {self.tp1:.2f}   (RR 1:{self._rr(self.tp1):.1f})",
+            f"  Take profit 2: {self.tp2:.2f}   (RR 1:{self._rr(self.tp2):.1f})",
             f"  Confluence   : {' | '.join(self.confluence)}",
             "=" * 46,
             "  Signal only — not financial advice. Manage your own risk.",
@@ -88,8 +95,8 @@ class Signal:
             "",
             f"Entry  `{self.entry:.2f}`",
             f"Stop   `{self.stop_loss:.2f}`",
-            f"TP1    `{self.tp1:.2f}`  (1:2)",
-            f"TP2    `{self.tp2:.2f}`  (1:3)",
+            f"TP1    `{self.tp1:.2f}`  (1:{self._rr(self.tp1):.1f})",
+            f"TP2    `{self.tp2:.2f}`  (1:{self._rr(self.tp2):.1f})",
             "",
             "Confluence:",
         ]
@@ -225,6 +232,10 @@ def evaluate(
             sig, why = evaluate_zones(ltf_df, htf_df, cfg, exclude)
         elif strategy == "levels":
             sig, why = evaluate_levels(ltf_df, htf_df, cfg, exclude)
+        elif strategy == "scalp":
+            from .scalper import evaluate_scalp
+
+            sig, why = evaluate_scalp(ltf_df, cfg, exclude)
         else:
             continue
         if sig:
