@@ -246,3 +246,7 @@ run_bot.py       # CLI entry point
 ## Contributing
 
 Ideas, bug reports and pull requests are all welcome. Open an issue to discuss a larger change first. If you change a strategy, please include backtest results over at least 90 days, since shorter windows have been misleading here.
+
+## License
+
+[MIT](LICENSE)
