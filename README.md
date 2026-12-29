@@ -18,6 +18,8 @@ Every signal carries entry, stop-loss and two take-profits. The bot
 **never places trades** — it only sends signals (the scalper's paper mode
 simulates fills for measurement, it does not touch a broker).
 
+This is a project I work on in my spare time. Anyone is welcome to improve it: see [Contributing](#contributing).
+
 ## What the backtests show
 
 Default setup (1h entries, 4h trend filter):
@@ -240,3 +242,7 @@ xauusd_bot/
   bot.py         # orchestration: once / live / zones / backtest / status / scalp
 run_bot.py       # CLI entry point
 ```
+
+## Contributing
+
+Ideas, bug reports and pull requests are all welcome. Open an issue to discuss a larger change first. If you change a strategy, please include backtest results over at least 90 days, since shorter windows have been misleading here.
