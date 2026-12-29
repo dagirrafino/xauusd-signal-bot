@@ -1,21 +1,8 @@
-"""Paper-trading simulation with an explicit cost model.
+"""Paper trading with spread, slippage and commission.
 
-A scalp backtest that ignores costs is fiction. Targets here are a few ATR
-tenths wide, and spread + slippage + commission are charged on every single
-round turn, so the cost drag is a first-order term rather than a rounding
-error. Everything below reports gross and net side by side precisely so the
-difference stays visible.
-
-Fill assumptions, deliberately pessimistic:
-  - Entry fills on the NEXT candle's open (the signal candle has closed by
-    the time the bot sees it), plus slippage, plus half the spread.
-  - Exits pay the other half of the spread plus slippage.
-  - When a candle's range covers both the stop and the target, the STOP is
-    assumed to have been hit first. Intrabar sequence is unknowable from
-    OHLC, so the simulation takes the losing branch.
-  - Commission is charged per round turn.
-
-None of this makes a backtest true. It only stops it from being flattering.
+Entries fill at the open after the signal candle. If one candle covers both the
+stop and the target, the stop is assumed to be hit first, because OHLC data does
+not show which came first.
 """
 
 from dataclasses import dataclass, field
@@ -53,7 +40,7 @@ class PaperResult:
 
 
 def _net_fill(price: float, side: str, ccfg, entering: bool) -> float:
-    """Apply half-spread + slippage in whichever direction hurts."""
+    """Move the price against the trade by half the spread plus slippage."""
     penalty = ccfg.spread / 2 + ccfg.slippage
     if entering:
         return price + penalty if side == "BUY" else price - penalty
@@ -89,10 +76,8 @@ def simulate(
             risk = entry - signal.stop_loss
         else:
             risk = signal.stop_loss - entry
-        # The open can gap toward the stop, leaving a risk smaller than the
-        # cost of trading it. Nobody scalps a stop tighter than the spread,
-        # and dividing by a near-zero denominator manufactures absurd R
-        # multiples in both directions. Skip as unfillable.
+        # A gap toward the stop can leave almost no risk, which would inflate
+        # the R multiples. Treat it as unfillable.
         if risk <= ccfg.round_turn_cost * scfg.min_fill_risk_cost_mult:
             result.skipped_no_fill += 1
             continue

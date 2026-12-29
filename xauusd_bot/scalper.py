@@ -1,27 +1,8 @@
-"""Momentum-burst scalping engine (1m/5m).
+"""Momentum-burst scalping on 1m and 5m candles.
 
-Scalping is not the zone/level engines with smaller numbers. The setup is a
-short, violent continuation move, and the whole trade lives inside a handful
-of candles:
-
-  1. TREND — a stacked EMA ribbon (fast > mid > slow for longs, inverted for
-     shorts) on the entry timeframe itself, not a higher one. On 1m/5m the
-     "higher timeframe" that matters is a few candles ago.
-  2. PULLBACK — price must have pulled back to the fast EMA and be sitting
-     inside a pullback band. Entering a move that has already run is the
-     single fastest way to buy the exact top of a scalp.
-  3. BURST — the trigger candle re-accelerates with the ribbon: a body of at
-     least burst_atr_mult ATR, closing in the top (or bottom) close_pos share
-     of its own range. Weak-close bursts are rejections, not continuations.
-  4. VOLATILITY FLOOR — ATR must exceed a floor expressed in *cost units*
-     (see CostConfig.round_turn_cost). If a typical candle cannot pay the
-     spread several times over, no scalp on that candle can have an edge, so
-     the engine stays silent instead of donating to the spread.
-
-Targets are deliberately tight (default 1:1.2) with a stop just beyond the
-burst candle's origin. Every scalp also carries a hard time stop: a
-continuation that has not continued within max_hold_candles is wrong, and
-sitting in it only pays more spread.
+A signal needs a stacked EMA ribbon, a recent pullback to the fast EMA, and a
+strong candle in the direction of the ribbon. The engine stays out when ATR is
+small compared with trading costs.
 """
 
 from datetime import datetime, timezone
@@ -47,7 +28,7 @@ def ribbon_direction(df: pd.DataFrame, cfg) -> str:
 
 
 def _burst_quality(candle: pd.Series, atr_val: float, side: str, cfg) -> tuple[bool, float, float]:
-    """Is this a genuine momentum burst? Returns (ok, body_atr, close_pos).
+    """Is this candle a momentum burst? Returns (ok, body_atr, close_pos).
 
     close_pos is where the candle closed within its own range: 1.0 = closed
     on the high, 0.0 = on the low.
@@ -69,7 +50,7 @@ def _burst_quality(candle: pd.Series, atr_val: float, side: str, cfg) -> tuple[b
 
 
 def _pulled_back(df: pd.DataFrame, side: str, atr_val: float, cfg) -> bool:
-    """Did price recently return to the fast EMA, rather than running away?
+    """Did price recently return to the fast EMA?
 
     Looks back over pullback_lookback candles (excluding the trigger) for a
     bar that traded within pullback_atr of the fast EMA.
@@ -111,16 +92,16 @@ def evaluate_scalp(
     if atr_val < floor:
         return None, [
             f"ATR {atr_val:.2f} below cost floor {floor:.2f} "
-            f"({scfg.min_atr_cost_mult:.0f}x round-turn cost) — too quiet to scalp"
+            f"({scfg.min_atr_cost_mult:.0f}x round-turn cost) - too quiet to scalp"
         ]
 
     direction = ribbon_direction(df, scfg)
     if direction == "FLAT":
-        return None, ["EMA ribbon not stacked — no trend to scalp"]
+        return None, ["EMA ribbon not stacked - no trend to scalp"]
     side = "BUY" if direction == "UP" else "SELL"
 
     if not _pulled_back(df, side, atr_val, scfg):
-        return None, [f"{direction} ribbon but no pullback to the fast EMA — not chasing"]
+        return None, [f"{direction} ribbon but no pullback to the fast EMA"]
 
     ok, body_atr, close_pos = _burst_quality(current, atr_val, side, scfg)
     if not ok:
@@ -131,9 +112,9 @@ def evaluate_scalp(
 
     rsi_val = float(rsi(df["close"], scfg.rsi_period).iloc[-1])
     if side == "BUY" and rsi_val > scfg.rsi_buy_max:
-        return None, [f"burst up but RSI {rsi_val:.0f} > {scfg.rsi_buy_max:.0f} — exhausted"]
+        return None, [f"burst up but RSI {rsi_val:.0f} > {scfg.rsi_buy_max:.0f} - exhausted"]
     if side == "SELL" and rsi_val < scfg.rsi_sell_min:
-        return None, [f"burst down but RSI {rsi_val:.0f} < {scfg.rsi_sell_min:.0f} — exhausted"]
+        return None, [f"burst down but RSI {rsi_val:.0f} < {scfg.rsi_sell_min:.0f} - exhausted"]
 
     entry = float(current["close"])
     buffer = scfg.sl_atr_buffer * atr_val
@@ -149,14 +130,14 @@ def evaluate_scalp(
     if risk > scfg.max_risk_atr * atr_val:
         return None, [
             f"burst too wide: risk {risk / atr_val:.1f} ATR > "
-            f"{scfg.max_risk_atr:.1f} ATR cap — stop would be too far for a scalp"
+            f"{scfg.max_risk_atr:.1f} ATR cap - stop would be too far for a scalp"
         ]
 
     net_target = scfg.tp1_rr * risk
     if net_target <= cfg.costs.round_turn_cost * scfg.min_edge_cost_mult:
         return None, [
             f"target {net_target:.2f} too small vs round-turn cost "
-            f"{cfg.costs.round_turn_cost:.2f} — no edge after costs"
+            f"{cfg.costs.round_turn_cost:.2f} - no edge after costs"
         ]
 
     if side == "BUY":
@@ -173,7 +154,7 @@ def evaluate_scalp(
     signal = Signal(
         side=side,
         strategy="scalp",
-        setup=f"momentum burst ({body_atr:.1f} ATR body) with {direction} ribbon — {session}",
+        setup=f"momentum burst ({body_atr:.1f} ATR body) with {direction} ribbon - {session}",
         score=score,
         price=entry,
         entry=entry,
@@ -185,12 +166,12 @@ def evaluate_scalp(
         htf_trend=direction,
         time=ts,
         confluence=[
-            f"ribbon {direction} ✓",
-            f"pullback to fast EMA ✓",
-            f"burst body {body_atr:.1f} ATR ✓",
-            f"close {close_pos:.0%} of range ✓",
-            f"RSI {rsi_val:.0f} ✓",
-            f"ATR {atr_val:.2f} > cost floor ✓",
+            f"ribbon {direction}",
+            "pullback to fast EMA",
+            f"burst body {body_atr:.1f} ATR",
+            f"close {close_pos:.0%} of range",
+            f"RSI {rsi_val:.0f}",
+            f"ATR {atr_val:.2f} > cost floor",
         ],
     )
     return signal, reasons

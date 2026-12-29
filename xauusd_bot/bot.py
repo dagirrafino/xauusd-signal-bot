@@ -1,5 +1,4 @@
-"""Orchestration: one-shot analysis, live polling loop, and a simple
-walk-forward backtest of the zone engine."""
+"""Commands behind the CLI: analyse once, poll, backtest and report."""
 
 import logging
 import time
@@ -33,7 +32,7 @@ def run_once(cfg: BotConfig, consumed: set | None = None, log_journal: bool = Tr
             journal.record(signal)
         return True
 
-    print(f"[{now:%Y-%m-%d %H:%M} UTC] XAUUSD {price:.2f} — NO SIGNAL")
+    print(f"[{now:%Y-%m-%d %H:%M} UTC] XAUUSD {price:.2f} - NO SIGNAL")
     for r in reasons:
         print(f"  reason: {r}")
     return False
@@ -41,7 +40,7 @@ def run_once(cfg: BotConfig, consumed: set | None = None, log_journal: bool = Tr
 
 def run_live(cfg: BotConfig, log_journal: bool = True) -> None:
     """Poll forever; call out signals as they appear, honour cooldown."""
-    print("XAUUSD S/D signal bot — live mode (signals only, Ctrl-C to stop)")
+    print("XAUUSD S/D signal bot - live mode (signals only, Ctrl-C to stop)")
     consumed: set = set()
     while True:
         try:
@@ -59,8 +58,7 @@ def run_live(cfg: BotConfig, log_journal: bool = True) -> None:
 
 def run_backtest(cfg: BotConfig, days: int = 60) -> None:
     """Walk-forward replay: at each candle, would the bot have signalled?
-    Then measure whether TP1 or SL was hit first. This is a sanity check on
-    the zone engine, NOT a promise of future performance."""
+    Then measure whether TP1 or SL was hit first."""
     cfg.data.lookback_days = days
     ltf = fetch_candles(cfg.data, cfg.data.interval)
     htf = fetch_candles(cfg.data, cfg.data.htf_interval)
@@ -113,9 +111,7 @@ def run_backtest(cfg: BotConfig, days: int = 60) -> None:
 
 
 def run_scalp_backtest(cfg: BotConfig, days: int = 14) -> None:
-    """Walk-forward the scalp engine, then paper-trade every signal it fired
-    through the cost model. Gross and net are printed side by side: the gap
-    between them is the whole question for a scalping strategy."""
+    """Walk-forward the scalp engine and paper-trade every signal it fired."""
     from .paper import simulate, summarize
     from .scalper import evaluate_scalp
 
@@ -151,7 +147,7 @@ def run_scalp_backtest(cfg: BotConfig, days: int = 14) -> None:
     print(f"  trades closed : {s['trades']}  ({s['wins']}W / {s['losses']}L, "
           f"{s['time_stops']} time-stopped)")
     if not s["trades"]:
-        print("  no trades to score — engine stayed silent")
+        print("  no trades to score")
         return
 
     print(f"  win rate      : {s['win_rate']:.1f}%")
@@ -163,7 +159,7 @@ def run_scalp_backtest(cfg: BotConfig, days: int = 14) -> None:
     print(f"  equity        : {cfg.paper.starting_equity:,.0f} -> {s['equity']:,.0f} "
           f"({s['return_pct']:+.2f}% at {cfg.paper.risk_per_trade:.1%} risk/trade)")
     print(f"  max drawdown  : {s['max_dd_pct']:.2f}%")
-    print("  (paper simulation, pessimistic fills — not a promise of live results)")
+    print("  (paper simulation, not a promise of live results)")
 
     for t in result.closed[-10:]:
         print(
@@ -173,13 +169,13 @@ def run_scalp_backtest(cfg: BotConfig, days: int = 14) -> None:
 
 
 def show_zones(cfg: BotConfig) -> None:
-    """Print the current fresh zones and S&R levels — for manual analysis."""
+    """Print the current fresh zones and S&R levels."""
     from .levels import detect_levels
 
     ltf = fetch_candles(cfg.data, cfg.data.interval)
     zones = detect_zones(ltf, cfg.zones)
     price = float(ltf["close"].iloc[-1])
-    print(f"XAUUSD {price:.2f} — zone map ({cfg.data.interval})")
+    print(f"XAUUSD {price:.2f} - zone map ({cfg.data.interval})")
     fresh = [z for z in zones if z.fresh]
     if not fresh:
         print("  no fresh zones in lookback window")
@@ -197,20 +193,17 @@ def show_zones(cfg: BotConfig) -> None:
 
 
 def show_status(cfg: BotConfig) -> None:
-    """Resolve outstanding journal entries against fresh candles and print a
-    dashboard: open signals, recently resolved wins/losses, and running
-    stats computed purely from the journal — the real signal-stream
-    track record, distinct from --backtest's replay numbers."""
+    """Resolve open journal entries against new candles and print the results."""
     ltf = fetch_candles(cfg.data, cfg.data.interval)
     entries = journal.resolve(ltf)
     if not entries:
-        print(f"Journal is empty ({journal.JOURNAL_PATH}) — run --once or --live first.")
+        print(f"Journal is empty ({journal.JOURNAL_PATH}) - run --once or --live first.")
         return
 
     open_entries = [e for e in entries if e["status"] == "OPEN"]
     resolved = [e for e in entries if e["status"] in ("WIN", "LOSS")]
 
-    print(f"XAUUSD signal journal — {len(entries)} entries ({journal.JOURNAL_PATH})")
+    print(f"XAUUSD signal journal - {len(entries)} entries ({journal.JOURNAL_PATH})")
 
     print(f"\nOpen signals ({len(open_entries)}):")
     for e in open_entries:
@@ -231,11 +224,11 @@ def show_status(cfg: BotConfig) -> None:
         print("  none yet")
 
     s = journal.stats(entries, cfg.signals.tp1_rr)
-    print("\nRunning stats (real signal stream — not a backtest):")
+    print("\nRunning stats (live signals, not a backtest):")
     print(f"  total logged : {s['total']}")
     print(f"  open         : {s['open']}")
     print(f"  closed       : {s['closed']}  ({s['wins']}W / {s['losses']}L)")
     if s["closed"]:
         print(f"  win rate     : {s['win_rate']:.1f}%")
         print(f"  expectancy   : {s['expectancy']:+.2f}R per trade at 1:{cfg.signals.tp1_rr:.0f} RR")
-    print("  (small sample sizes early on — treat with caution)")
+    print("  (treat small samples with caution)")

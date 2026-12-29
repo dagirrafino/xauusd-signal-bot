@@ -1,23 +1,4 @@
-"""Confluence engine: turn a setup into a signal — or silence.
-
-Two engines feed one Signal type:
-
-ZONES (patient, one-shot):
-  1. Price touches a FRESH supply or demand zone (limit entry at proximal)
-  2. Zone quality score >= min_zone_score
-  3. HTF trend agrees, or the zone is elite enough for counter-trend
-  4. RSI does not contradict the entry
-  5. A zone that fires is consumed forever, win or lose
-
-LEVELS (session-open S&R bounces, higher frequency):
-  1. Inside a Tokyo / London / New York open window (configurable)
-  2. Price bounces off a level formed by 2+ swing points: pierce + wick
-     rejection + close back on the right side
-  3. First touch after a clean approach (no grinding along the level)
-  4. RSI guard, same as zones
-
-Any failure -> no signal. The bot's edge is selectivity, not clairvoyance.
-"""
+"""Turn zone and level setups into signals. The README lists the rules."""
 
 from dataclasses import dataclass, field
 from datetime import datetime, time as dt_time, timedelta, timezone
@@ -60,16 +41,14 @@ class Signal:
     confluence: list = field(default_factory=list)
 
     def _rr(self, target: float) -> float:
-        """Actual risk:reward of a target, derived from the signal's own
-        numbers. Engines use different ratios (swing 1:2/1:3, scalp 1:1.2),
-        so this must never be hardcoded."""
+        """Risk:reward of a target. The ratio differs between engines."""
         risk = abs(self.entry - self.stop_loss)
         return abs(target - self.entry) / risk if risk else 0.0
 
     def format(self) -> str:
         lines = [
             "=" * 46,
-            f"  XAUUSD SIGNAL — {self.side}",
+            f"  XAUUSD SIGNAL: {self.side}",
             "=" * 46,
             f"  Time         : {self.time:%Y-%m-%d %H:%M} UTC",
             f"  Setup        : {self.setup}",
@@ -80,18 +59,15 @@ class Signal:
             f"  Take profit 2: {self.tp2:.2f}   (RR 1:{self._rr(self.tp2):.1f})",
             f"  Confluence   : {' | '.join(self.confluence)}",
             "=" * 46,
-            "  Signal only — not financial advice. Manage your own risk.",
+            "  Signal only, not financial advice.",
         ]
         return "\n".join(lines)
 
     def format_telegram(self) -> str:
-        """Mobile-friendly layout: short header line, key numbers as a
-        scannable block, one confluence check per line instead of a single
-        long pipe-joined line that wraps awkwardly on a phone screen."""
-        emoji = "\U0001F7E2" if self.side == "BUY" else "\U0001F534"
+        """Same content as format(), with one check per line for phones."""
         lines = [
-            f"{emoji} *XAUUSD {self.side}* — {self.setup}",
-            f"Score {self.score}/10  ·  RSI {self.rsi_value:.0f}  ·  HTF {self.htf_trend}",
+            f"*XAUUSD {self.side}*: {self.setup}",
+            f"Score {self.score}/10, RSI {self.rsi_value:.0f}, HTF {self.htf_trend}",
             "",
             f"Entry  `{self.entry:.2f}`",
             f"Stop   `{self.stop_loss:.2f}`",
@@ -100,14 +76,11 @@ class Signal:
             "",
             "Confluence:",
         ]
-        for c in self.confluence:
-            passed = c.endswith("✓")
-            mark = "✅" if passed else "⚠️"
-            lines.append(f"{mark} {c[:-1].strip() if passed else c}")
+        lines += [f"- {check}" for check in self.confluence]
         lines += [
             "",
             f"{self.time:%Y-%m-%d %H:%M} UTC",
-            "_Signal only — not financial advice._",
+            "_Signal only, not financial advice._",
         ]
         return "\n".join(lines)
 
@@ -174,19 +147,16 @@ def _candle_time(current: pd.Series) -> datetime:
 def _rsi_guard(side: str, ltf_df: pd.DataFrame, scfg, context: str) -> tuple[float, str | None]:
     rsi_val = float(rsi(ltf_df["close"], scfg.rsi_period).iloc[-1])
     if side == "BUY" and rsi_val > scfg.rsi_buy_max:
-        return rsi_val, f"{context} but RSI {rsi_val:.0f} > {scfg.rsi_buy_max:.0f} (overbought) — skipping"
+        return rsi_val, f"{context} but RSI {rsi_val:.0f} > {scfg.rsi_buy_max:.0f} (overbought)"
     if side == "SELL" and rsi_val < scfg.rsi_sell_min:
-        return rsi_val, f"{context} but RSI {rsi_val:.0f} < {scfg.rsi_sell_min:.0f} (oversold) — skipping"
+        return rsi_val, f"{context} but RSI {rsi_val:.0f} < {scfg.rsi_sell_min:.0f} (oversold)"
     return rsi_val, None
 
 
 def in_news_blackout(ts: datetime, scfg: SignalConfig, interval: str = "1h") -> bool:
     """True if the candle starting at `ts` overlaps one of the configured
-    recurring UTC news windows. Checks the candle's full span (ts to ts +
-    interval), not just its open timestamp -- an hourly candle opening at
-    13:00 still covers a 13:15-13:45 window even though 13:00 itself isn't
-    inside it. Static and config-driven -- see news_blackout_windows in
-    config.py; there is no live economic calendar behind this."""
+    news windows. The whole candle counts, so an hourly candle opening at
+    13:00 overlaps a 13:15-13:45 window."""
     if not scfg.news_blackout:
         return False
     candle_end = ts + timedelta(minutes=_INTERVAL_MINUTES.get(interval, 60))
@@ -216,7 +186,7 @@ def evaluate(
 ) -> tuple[Signal | None, list[str]]:
     """Run every enabled strategy. Returns (signal_or_None, reasons).
 
-    `reasons` explains why the bot stayed silent, for transparency.
+    `reasons` explains why there is no signal.
     `exclude` holds Signal.key values that already fired.
     """
     exclude = exclude or set()
@@ -225,7 +195,7 @@ def evaluate(
     if cfg.signals.news_blackout:
         ts = _candle_time(ltf_df.iloc[-1])
         if in_news_blackout(ts, cfg.signals, cfg.data.interval):
-            return None, [f"news blackout window ({ts:%a %H:%M} UTC) — signals suppressed"]
+            return None, [f"news blackout window ({ts:%a %H:%M} UTC): signals suppressed"]
 
     for strategy in cfg.strategies:
         if strategy == "zones":
@@ -240,7 +210,7 @@ def evaluate(
             continue
         if sig:
             if cfg.signals.news_blackout:
-                sig.confluence.append("outside news blackout ✓")
+                sig.confluence.append("outside news blackout")
             return sig, []
         reasons.extend(f"[{strategy}] {r}" for r in why)
     return None, reasons
@@ -302,23 +272,23 @@ def evaluate_zones(
 
     zone = max(active, key=lambda z: z.score)
     side = "BUY" if zone.kind == "demand" else "SELL"
-    confluence = [f"fresh {zone.kind} zone ✓", f"score {zone.score}/10 ✓"]
+    confluence = [f"fresh {zone.kind} zone", f"score {zone.score}/10"]
 
     # Higher-timeframe trend filter.
     trend = htf_trend_direction(htf_df, cfg)
     wants = "UP" if side == "BUY" else "DOWN"
     if trend == wants:
-        confluence.append(f"HTF trend {trend} ✓")
+        confluence.append(f"HTF trend {trend}")
     elif scfg.require_htf_trend:
         return None, [
             f"in fresh {zone.kind} zone but HTF trend is {trend}, "
-            f"need {wants} — skipping"
+            f"need {wants}"
         ]
     elif zone.score < scfg.min_zone_score + scfg.counter_trend_penalty:
         return None, [
             f"counter-trend setup (HTF {trend}) needs zone score >= "
             f"{scfg.min_zone_score + scfg.counter_trend_penalty:.1f}, "
-            f"zone has {zone.score} — skipping"
+            f"zone has {zone.score}"
         ]
     else:
         confluence.append(f"HTF trend {trend} (counter-trend, elite zone)")
@@ -326,7 +296,7 @@ def evaluate_zones(
     rsi_val, veto = _rsi_guard(side, ltf_df, scfg, f"in {zone.kind} zone")
     if veto:
         return None, [veto]
-    confluence.append(f"RSI {rsi_val:.0f} ✓")
+    confluence.append(f"RSI {rsi_val:.0f}")
 
     # Risk model: limit entry at the proximal line, stop beyond the distal
     # line with an ATR buffer, targets at fixed risk:reward multiples.
@@ -336,7 +306,7 @@ def evaluate_zones(
     stop = zone.distal - buffer if side == "BUY" else zone.distal + buffer
     risk, tp1, tp2 = _targets(side, entry, stop, scfg)
     if risk <= 0:
-        return None, ["degenerate risk (entry beyond stop) — skipping"]
+        return None, ["degenerate risk (entry beyond stop)"]
 
     return (
         Signal(
@@ -383,8 +353,6 @@ def evaluate_levels(
     if not levels:
         return None, ["no S&R levels with enough touches in lookback window"]
 
-    # With-the-flow only: in a downtrend sell resistance, in an uptrend buy
-    # support. FLAT allows both sides.
     trend = htf_trend_direction(htf_df, cfg)
     allowed_sides = {"UP": ("BUY",), "DOWN": ("SELL",), "FLAT": ("BUY", "SELL")}[trend] if lcfg.trend_filter else ("BUY", "SELL")
 
@@ -417,13 +385,13 @@ def evaluate_levels(
 
     role = "support" if side == "BUY" else "resistance"
     confluence = [
-        f"{role} {lv.price:.2f} ({lv.touches} touches) ✓",
-        "rejection candle ✓",
-        f"HTF trend {trend} ✓",
-        f"RSI {rsi_val:.0f} ✓",
+        f"{role} {lv.price:.2f} ({lv.touches} touches)",
+        "rejection candle",
+        f"HTF trend {trend}",
+        f"RSI {rsi_val:.0f}",
     ]
     if session:
-        confluence.insert(0, f"{session} open ✓")
+        confluence.insert(0, f"{session} open")
 
     # Market entry at the rejection close; stop beyond the rejection wick.
     entry = price
@@ -434,14 +402,14 @@ def evaluate_levels(
         stop = max(float(current["high"]), lv.price) + buffer
     risk, tp1, tp2 = _targets(side, entry, stop, scfg)
     if risk <= 0:
-        return None, ["degenerate risk (entry beyond stop) — skipping"]
+        return None, ["degenerate risk (entry beyond stop)"]
 
     return (
         Signal(
             side=side,
             strategy="level",
             setup=f"{role} bounce at {lv.price:.2f}"
-            + (f" — {session} open" if session else ""),
+            + (f": {session} open" if session else ""),
             score=lv.score,
             price=price,
             entry=round(entry, 2),

@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""CLI entry point for the XAUUSD supply & demand signal bot.
+"""Command line entry point. Run with --help to see every option."""CLI entry point for the XAUUSD supply & demand signal bot.
 
 Examples:
     python run_bot.py --once                 # analyse current market once
@@ -25,7 +24,7 @@ from xauusd_bot.config import DEFAULT_CONFIG
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="XAUUSD S/D signal bot (signals only)")
+    parser = argparse.ArgumentParser(description="XAUUSD signal bot (signals only)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true", help="analyse once and exit")
     mode.add_argument("--live", action="store_true", help="poll continuously")

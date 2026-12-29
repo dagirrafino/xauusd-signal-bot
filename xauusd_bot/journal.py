@@ -1,9 +1,4 @@
-"""Persistent signal journal: append every fired signal to a durable local
-log, then later resolve whether it went on to hit TP1/TP2 (win) or
-stop-loss (loss) against fresh candle data. This is what --status reads to
-report the bot's actual real-time signal-stream performance, as opposed to
---backtest's replay over history.
-"""
+"""Log of fired signals, resolved later against new candles."""
 
 import json
 import os
@@ -108,9 +103,8 @@ def resolve(ltf_df: pd.DataFrame, path: str = JOURNAL_PATH) -> list[dict]:
 
 
 def stats(entries: list[dict], tp1_rr: float) -> dict:
-    """Win rate and expectancy (in R, at the TP1 risk:reward) computed
-    purely from resolved journal entries — the real signal-stream track
-    record, not a replay."""
+    """Win rate and expectancy (in R, at the TP1 risk:reward) from
+    resolved journal entries."""
     wins = sum(1 for e in entries if e["status"] == "WIN")
     losses = sum(1 for e in entries if e["status"] == "LOSS")
     closed = wins + losses

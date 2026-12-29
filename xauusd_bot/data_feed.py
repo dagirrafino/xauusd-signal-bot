@@ -1,11 +1,7 @@
-"""XAUUSD candle feed with a fallback chain of free, keyless sources:
+"""Candles from free sources: yfinance, then Kraken, then OKX.
 
-  1. yfinance  — GC=F gold futures, then XAUUSD=X spot (best when reachable)
-  2. Kraken    — PAXG/USD OHLC (PAXG is tokenized gold, tracks spot XAU
-                 within a fraction of a percent, trades 24/7)
-  3. OKX       — PAXG/USDT candles
-
-A CSV path in the config short-circuits everything (offline / testing).
+Kraken and OKX supply PAXG, a gold-backed token that tracks the spot price. A
+CSV path in the config replaces all three.
 """
 
 import logging
@@ -70,12 +66,8 @@ def _bars_needed(interval: str, days: int) -> int:
 def _fetch_kraken(interval: str, days: int) -> pd.DataFrame | None:
     """Kraken public OHLC for PAXG/USD, no key.
 
-    The endpoint always serves only the most recent ~720 bars for a given
-    interval: passing an older `since` does not extend the window further
-    into the past, it just gets clamped back to the same recent 720 (verified
-    empirically). So there is no real pagination available here — if the
-    request needs more than one call can give, bail out and let OKX's
-    history-candles endpoint (which does paginate) supply the depth.
+    The endpoint only serves the most recent ~720 bars, even with an older
+    `since`, so longer requests return None and fall through to OKX.
     """
     minutes = _INTERVAL_MINUTES.get(interval)
     if minutes is None:
@@ -99,7 +91,7 @@ def _fetch_kraken(interval: str, days: int) -> pd.DataFrame | None:
         if needed > len(rows):
             log.info(
                 "kraken: only %d %s candles available per call (need ~%d for "
-                "%dd) — falling back to OKX for deeper history",
+                "%dd) - falling back to OKX for deeper history",
                 len(rows), interval, needed, days,
             )
             return None
@@ -126,12 +118,8 @@ def _fetch_kraken(interval: str, days: int) -> pd.DataFrame | None:
 def _fetch_okx(interval: str, days: int) -> pd.DataFrame | None:
     """OKX public candles for PAXG/USDT, no key.
 
-    /market/candles only keeps the most recent ~1440 bars (its own hard
-    limit, pages of up to 300 via the 'after' cursor); anything older needs
-    the separate /market/history-candles endpoint (pages of up to 100, but
-    genuinely paginates back through PAXG's full listed history). We drain
-    the fast recent endpoint first and only reach for history-candles when
-    the requested range needs more than that.
+    /market/candles keeps the most recent ~1440 bars in pages of 300. Older
+    bars come from /market/history-candles in pages of 100.
     """
     bar = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "1d": "1D"}.get(interval)
     if bar is None:
@@ -156,7 +144,7 @@ def _fetch_okx(interval: str, days: int) -> pd.DataFrame | None:
             if len(data) < 300:
                 break
 
-        for _ in range(400):  # sane cap: 400 x 100 = 40k bars, ~4.5y of 1h
+        for _ in range(400):  # at most 40k bars
             if len(rows) >= needed:
                 break
             params = {"instId": "PAXG-USDT", "bar": bar, "limit": "100", "after": before}
@@ -218,15 +206,13 @@ def fetch_candles(cfg: DataConfig, interval: str | None = None) -> pd.DataFrame:
 
 
 def _warn_if_short(df: pd.DataFrame, requested_days: int, interval: str) -> None:
-    """PAXG only started trading at some point on these exchanges — a
-    request for more history than exists should say so, not truncate
-    silently."""
+    """Log when the source has less history than requested."""
     if df.empty:
         return
     got_days = (df["time"].iloc[-1] - df["time"].iloc[0]).total_seconds() / 86400
     if got_days < requested_days * 0.9:
         log.warning(
             "requested %dd of %s candles but only %.1fd available (data starts %s) "
-            "— using what's available",
+            "- using what is available",
             requested_days, interval, got_days, df["time"].iloc[0].strftime("%Y-%m-%d"),
         )

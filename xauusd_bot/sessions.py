@@ -1,9 +1,6 @@
-"""Trading session-open windows (UTC).
+"""Hours after each session open, in UTC.
 
-Gold reacts hardest in the first couple of hours after each major session
-opens. The level (S&R) strategy only fires inside these windows by default.
-Times are approximate UTC and ignore DST shifts by design — widen a window
-in config if you want to cover both winter and summer time.
+Times are approximate and ignore daylight saving.
 """
 
 from datetime import datetime

@@ -1,11 +1,4 @@
-"""Horizontal support & resistance levels from swing points.
-
-Unlike supply/demand zones (one-shot, consumed on first retest), S&R levels
-are validated BY repeated touches: a price where 2+ swing highs/lows cluster
-is a level the market respects. The strategy trades the bounce: price comes
-back to a level after being away, pierces it with a wick, and closes back on
-the right side — a rejection.
-"""
+"""Support and resistance levels built from clustered swing points."""
 
 from dataclasses import dataclass, field
 
@@ -90,7 +83,7 @@ def _make_level(cluster: list[tuple]) -> Level:
 def is_rejection(candle: pd.Series, level: float, side: str, wick_ratio: float) -> bool:
     """Did this candle pierce the level and close back on the right side?
 
-    side='BUY'  : support bounce — low pierces level, close back above it,
+    side='BUY'  : support bounce - low pierces level, close back above it,
                   lower wick is a meaningful share of the candle range.
     side='SELL' : resistance rejection, mirrored.
     """
@@ -112,8 +105,7 @@ def is_rejection(candle: pd.Series, level: float, side: str, wick_ratio: float) 
 
 def approached_fresh(df: pd.DataFrame, level: float, side: str, lookback: int) -> bool:
     """True if price stayed away from the level for `lookback` candles before
-    the current one — filters out grinding along a level (only the first
-    touch after a clean approach is a tradeable bounce)."""
+    the current one."""
     if len(df) < lookback + 2:
         return False
     window = df.iloc[-(lookback + 1) : -1]

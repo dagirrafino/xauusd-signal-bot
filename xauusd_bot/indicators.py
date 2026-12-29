@@ -1,4 +1,4 @@
-"""Minimal indicator set (ATR, RSI, EMA) implemented on pandas — no TA lib."""
+"""ATR, RSI and EMA on pandas."""
 
 import pandas as pd
 

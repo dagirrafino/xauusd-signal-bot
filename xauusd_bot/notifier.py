@@ -1,9 +1,5 @@
-"""Signal delivery: console always, Telegram if env vars are set.
-
-Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to receive push alerts. Telegram
-gets its own compact, mobile-friendly layout (Signal.format_telegram) rather
-than the console's fixed-width ASCII box, which wraps badly on a phone.
-"""
+"""Print signals, and push them to Telegram when TELEGRAM_BOT_TOKEN and
+TELEGRAM_CHAT_ID are set."""
 
 import logging
 import os
